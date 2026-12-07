@@ -20,3 +20,6 @@ desktop.ini
 
 # App-local artifacts
 *.log
+
+# Local distributables
+dist/

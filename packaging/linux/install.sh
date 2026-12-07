@@ -79,8 +79,12 @@ fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
 fi
-if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -f -t "$(dirname "$(dirname "$(dirname "$ICON_DIR")")")" >/dev/null 2>&1 || true
+# ICON_DIR is <theme>/<size>/apps, so the theme root is two levels up. Only
+# rebuild when that root really is an icon theme; a custom prefix must not turn
+# this into a filesystem-wide scan.
+ICON_THEME_DIR="$(dirname "$(dirname "$ICON_DIR")")"
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [[ -f "$ICON_THEME_DIR/index.theme" ]]; then
+    gtk-update-icon-cache -f -t "$ICON_THEME_DIR" >/dev/null 2>&1 || true
 fi
 
 echo "installed."
