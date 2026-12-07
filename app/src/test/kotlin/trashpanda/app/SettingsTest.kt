@@ -44,18 +44,18 @@ class SettingsTest {
     fun `missing or corrupt settings never block the app`() {
         file { path ->
             // missing file → default (sandbox path was never written)
-            assertEquals(ThemeName.DARK_GLASS, Settings.loadTheme(path))
+            assertEquals(ThemeName.default(), Settings.loadTheme(path))
             assertEquals(emptyList(), Settings.loadExclusions(path), "missing file means zero exclusions")
         }
         file { path ->
             // corrupt file → default
             Files.writeString(path, "{ not json ")
-            assertEquals(ThemeName.DARK_GLASS, Settings.loadTheme(path))
+            assertEquals(ThemeName.default(), Settings.loadTheme(path))
         }
         file { path ->
             // unknown theme string → default (strict parse, never guess)
             Files.writeString(path, """{"theme": "hot-pink"}""")
-            assertEquals(ThemeName.DARK_GLASS, Settings.loadTheme(path))
+            assertEquals(ThemeName.default(), Settings.loadTheme(path))
         }
     }
 

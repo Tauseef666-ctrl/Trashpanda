@@ -4,20 +4,34 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Trashpanda's own data home (DESIGN §5.8):
- * %APPDATA%\Trashpanda\{receipts,logs} — nothing outside it is ever written.
- * Windows paths are case-insensitive, so this is the same folder the app always used.
+ * Trashpanda's own data home (DESIGN §5.8) — nothing outside it is ever written.
+ *
+ *   Windows: %APPDATA%\Trashpanda\{receipts,logs}
+ *   Linux:   $XDG_DATA_HOME/Trashpanda (default ~/.local/share/Trashpanda)
+ *
+ * Receipts are the undo contract, so the folder must be stable and user-writable
+ * without root. It deliberately lives OUTSIDE the Trash itself: emptying the desktop
+ * trash can never destroy Trashpanda's own memory of what it moved.
  */
 object AppDirs {
 
     val root: Path by lazy {
-        val appData = System.getenv("APPDATA")
-            ?: (System.getProperty("user.home") + "\\AppData\\Roaming")
-        Path.of(appData, "Trashpanda")
+        if (Platform.isWindows) {
+            val appData = System.getenv("APPDATA")
+                ?: (System.getProperty("user.home") + "\\AppData\\Roaming")
+            Path.of(appData, "Trashpanda")
+        } else {
+            val dataHome = System.getenv("XDG_DATA_HOME")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { Path.of(it) }
+                ?: Path.of(System.getProperty("user.home"), ".local", "share")
+            dataHome.resolve("Trashpanda")
+        }
     }
 
     val receipts: Path get() = root.resolve("receipts")
     val logs: Path get() = root.resolve("logs")
+
     /** settings.json (DESIGN §3 "user-visible structure"): theme, exclusions, flags. */
     val settings: Path get() = root.resolve("settings.json")
 

@@ -51,7 +51,6 @@ import trashpanda.engine.execute.Status
 import trashpanda.engine.report.Sizes
 import trashpanda.engine.scan.Planner
 import trashpanda.platform.AppDirs
-import trashpanda.platform.io.BinIndex
 import trashpanda.platform.winapi.ShellOp
 import trashpanda.rules.Risk
 import trashpanda.rules.RuleAction
@@ -62,7 +61,7 @@ import java.nio.file.Path
  * Report — DESIGN §4.1 screen 002. Read-only review of a real scan: every item shows its
  * rule, verdict chip and the rule's plain-language explanation; GREEN rules start
  * pre-checked, AMBER wait for your tick, RED are look-only. The move button runs the
- * same Executor the CLI uses (Recycle Bin only, receipt written), then offers Undo —
+ * same Executor the CLI uses (Trash only, receipt written), then offers Undo —
  * the GUI and the console go through the identical engine path.
  */
 
@@ -117,11 +116,11 @@ private fun prechecked(plan: Planner.Plan): Set<String> =
 fun ReportScreen(
     plan: Planner.Plan,
     onBack: () -> Unit,
-    /** Where every Recycle Bin move really happens. Defaults to the real Windows shell call. */
-    port: RecyclePort = { p -> ShellOp.recycleToBin(p).let { RecycleOut(it.code, it.aborted) } },
-    /** Which Recycle Bin folders undo searches. Defaults to the real bin; tests inject fixtures. */
-    binFolders: (Path) -> List<Path> = { BinIndex.readableBinFolders(it) },
-    /** Where receipts are written. Defaults to %APPDATA%\Trashpanda\receipts. */
+    /** Where every Trash move really happens. Defaults to the platform's real trash. */
+    port: RecyclePort = { p -> ShellOp.recycleToBin(p).let { RecycleOut(it.code, it.aborted, it.message) } },
+    /** Which bin folders undo searches. Null = the real platform Trash; tests inject fixtures. */
+    binFolders: ((Path) -> List<Path>)? = null,
+    /** Where receipts are written. Defaults to AppDirs.receipts. */
     receiptsDir: Path = AppDirs.receipts,
     /** Which thread performs scan-independent engine work. Defaults to Dispatchers.IO. */
     worker: CoroutineDispatcher = Dispatchers.IO,
@@ -391,14 +390,14 @@ private fun FooterBar(
         if (confirmOpen) {
             // Explicit confirmation, per DESIGN: say what moves, and say undo exists.
             Text(
-                "Moving ${Sizes.human(chosenBytes)} across $chosenCount item(s) to the Recycle Bin. " +
+                "Moving ${Sizes.human(chosenBytes)} across $chosenCount item(s) to the Trash. " +
                     "Undo anytime from the receipt.",
                 fontSize = 13.5.sp,
                 color = Tokens.text,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                "Windows only hides them from view — trashpanda can put every single one back. " +
+                "Your desktop's Trash only hides them from view — trashpanda can put every single one back. " +
                     "Nothing is ever deleted.",
                 fontSize = 12.sp,
                 color = Tokens.textDim,
@@ -419,7 +418,7 @@ private fun FooterBar(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Selected for the Recycle Bin", fontSize = 12.sp, color = Tokens.textDim)
+                    Text("Selected for the Trash", fontSize = 12.sp, color = Tokens.textDim)
                     Text(
                         if (chosenCount == 0) "nothing ticked yet" else
                             "$chosenCount item(s) · ${Sizes.human(chosenBytes)}",
@@ -429,7 +428,7 @@ private fun FooterBar(
                     )
                 }
                 MittButton(
-                    label = if (busy) "Bin is munching…" else "Move to Recycle Bin",
+                    label = if (busy) "Bin is munching…" else "Move to Trash",
                     enabled = !busy,
                     onClick = onAsk,
                 )
@@ -755,7 +754,7 @@ private fun ReceiptPanel(receipt: Receipt, busy: Boolean, onUndo: () -> Unit) {
             }
         }
         Text(
-            "receipt file: %APPDATA%\\Trashpanda\\receipts\\${receipt.id}.json",
+            "receipt file: ${AppDirs.receipts.resolve("${receipt.id}.json")}",
             fontSize = 10.sp,
             color = Tokens.textDim,
             fontFamily = FontFamily.Monospace,

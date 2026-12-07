@@ -1,7 +1,9 @@
 package trashpanda.engine.execute
 
 import trashpanda.platform.AppDirs
+import trashpanda.platform.Platform
 import trashpanda.platform.io.BinIndex
+import trashpanda.platform.io.LinuxTrash
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -9,18 +11,21 @@ import kotlin.io.path.exists
 import kotlin.io.path.name
 
 /**
- * Undo (DESIGN §4.1 004/006): restores receipt items from the Recycle Bin to their
- * original paths. Reads the bin's $I metadata and insists the bin's recorded original
- * path matches the receipt's — a bin entry is only ever moved back to where it claims
- * (and the receipt says) it came from. Collisions get "(2)" suffixes, never overwrites.
+ * Undo (DESIGN §4.1 004/006): restores receipt items from the desktop Trash to their
+ * original paths. The trash's own record of the original path must match the receipt's
+ * — a bin entry is only ever moved back to where it claims (and the receipt says) it
+ * came from. Collisions get "(2)" suffixes, never overwrites.
+ *
+ * Linux reads `.trashinfo`; Windows reads `$I` metadata. Tests can inject a fixture
+ * folder through [binFolders], which bypasses the platform lookup entirely.
  *
  * Order is parent-first: a folder and a file inside it can share one receipt, and the
  * folder must be home before the child is moved into it.
  */
 class Restorer(
     private val store: ReceiptStore = ReceiptStore(AppDirs.receipts),
-    /** Which bin folders to search on a drive. Defaults to the real bin; tests inject a fixture. */
-    private val binFolders: (Path) -> List<Path> = { BinIndex.readableBinFolders(it) },
+    /** Which bin folders to search. Null = the real platform trash; tests inject a fixture. */
+    private val binFolders: ((Path) -> List<Path>)? = null,
 ) {
 
     fun restore(receipt: Receipt): Receipt {
@@ -29,9 +34,10 @@ class Restorer(
             .filter { it.value.status == Status.RECYCLED }
             .sortedBy { ( _, item) -> depth(item.originalPath) } // parents before children
 
+        val lookup = entryLookup(receipt.items.map { Path.of(it.originalPath) })
         val updated = mutableMapOf<Int, ReceiptItem>()
         for ((index, item) in restoreOrder) {
-            updated[index] = restoreItem(item)
+            updated[index] = restoreItem(item, lookup)
         }
 
         val newItems = receipt.items.mapIndexed { i, item -> updated[i] ?: item }
@@ -40,16 +46,16 @@ class Restorer(
         return newReceipt
     }
 
-    private fun restoreItem(item: ReceiptItem): ReceiptItem {
+    private fun restoreItem(item: ReceiptItem, lookup: (Path) -> BinIndex.Entry?): ReceiptItem {
         val original = Path.of(item.originalPath)
 
-        // The bin keeps its own record of where this entry came from; both must agree.
-        val entry = findBinEntry(original)
+        // The trash keeps its own record of where this entry came from; both must agree.
+        val entry = lookup(original)
         if (entry == null) {
-            return item.copy(status = Status.FAILED, error = "not in the Recycle Bin (bin emptied or foreign bin)")
+            return item.copy(status = Status.FAILED, error = "not in the Recycle Bin/Trash (emptied or foreign bin)")
         }
         if (!entry.contentFile.exists()) {
-            return item.copy(status = Status.FAILED, error = "bin metadata found but its contents are gone")
+            return item.copy(status = Status.FAILED, error = "trash metadata found but its contents are gone")
         }
 
         val target = freeTarget(original)
@@ -59,7 +65,7 @@ class Restorer(
             Files.move(entry.contentFile, target, StandardCopyOption.REPLACE_EXISTING)
         }.fold(
             onSuccess = {
-                // The $I stub is now an orphan; removing it is housekeeping inside the bin.
+                // The metadata stub is now an orphan; removing it is housekeeping inside the trash.
                 runCatching { Files.deleteIfExists(entry.indexFile) }
                 item.copy(status = Status.RESTORED, restoredTo = target.toString(), error = null)
             },
@@ -84,22 +90,38 @@ class Restorer(
         return parent.resolve("$stem (collisions too high)$ext")
     }
 
-    private fun findBinEntry(original: Path): BinIndex.Entry? {
-        val driveText = original.toString()
-        if (driveText.length < 3 || driveText[1] != ':') return null // UNC/relative: out of scope v0.2
-        val drive = Path.of(driveText.take(3))
-        val wanted = canonicalText(driveText)
-        return binFolders(drive)
-            .asSequence()
-            .flatMap { BinIndex.entries(it) }
-            .firstOrNull { canonicalText(it.originalPath) == wanted }
+    /**
+     * Builds the lookup ONCE for the whole receipt. Linux indexes every relevant
+     * trash folder in a single pass; Windows keeps its per-path bin query. Tests may
+     * still inject fixture folders.
+     */
+    private fun entryLookup(originals: List<Path>): (Path) -> BinIndex.Entry? {
+        val injected = binFolders
+        if (injected != null) {
+            val index = originals.asSequence()
+                .flatMap { original -> injected(original).asSequence() }
+                .distinct()
+                .flatMap { BinIndex.entries(it).asSequence() }
+                .toList()
+            return { original ->
+                index.firstOrNull { sameOriginal(it.originalPath, original) }
+            }
+        }
+        if (Platform.isLinux) {
+            val index = LinuxTrash.system.entryIndexFor(originals)
+            return { original -> index[LinuxTrash.system.canonicalKey(original)] }
+        }
+        return { original -> BinIndex.findEntry(original) }
     }
 
+    private fun sameOriginal(recorded: String, original: Path): Boolean =
+        if (Platform.isLinux) canonical(Path.of(recorded)) == canonical(original)
+        else canonicalText(recorded) == canonicalText(original.toString())
+
     /**
-     * The recycle bin records LONG paths; callers may hand us 8.3 short forms
-     * ( TAUSEE~1 …). Canonicalization resolves short names and case on the
-     * EXISTING parent, then re-attaches the leaf. Falls back to the raw text
-     * when parents are gone (e.g. mid-restore of nested chains).
+     * The bin records LONG paths; callers may hand us 8.3 short forms (TAUSEE~1 …).
+     * Canonicalization resolves short names and case on the EXISTING parent, then
+     * re-attaches the leaf. Falls back to the raw text when parents are gone.
      */
     private fun canonicalText(path: String): String {
         val trimmed = path.trim()
@@ -108,6 +130,12 @@ class Restorer(
         if (parent == null) return normalize(trimmed)
         val realParent = runCatching { parent.toRealPath() }.getOrDefault(parent)
         return normalize(realParent.resolve(p.fileName).toString())
+    }
+
+    private fun canonical(path: Path): Path {
+        val abs = path.toAbsolutePath().normalize()
+        val parent = abs.parent ?: return abs
+        return runCatching { parent.toRealPath().resolve(abs.fileName) }.getOrDefault(abs)
     }
 
     private fun normalize(path: String): String =

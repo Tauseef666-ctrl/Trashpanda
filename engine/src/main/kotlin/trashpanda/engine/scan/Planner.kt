@@ -1,5 +1,6 @@
 package trashpanda.engine.scan
 
+import trashpanda.engine.execute.SafetyGate
 import trashpanda.platform.io.EnvExpand
 import trashpanda.rules.LoadedCatalog
 import trashpanda.rules.Rule
@@ -98,6 +99,14 @@ class Planner(private val catalog: LoadedCatalog, private val env: Map<String, S
                 fileName == t
         }
         if (protected) return null
+
+        // The safety gate also filters the REPORT, not just the executor: a protected
+        // file never gets a checkbox in the first place. Report-only rows still show.
+        if (rule.action == RuleAction.RECYCLE &&
+            SafetyGate.refusal(entry.path, entry.isDir, entry.isReparse, entry.mtime.toInstant()) != null
+        ) {
+            return null
+        }
 
         return Item(
             rule = rule,

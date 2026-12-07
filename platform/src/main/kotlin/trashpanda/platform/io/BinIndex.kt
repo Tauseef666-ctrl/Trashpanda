@@ -1,5 +1,6 @@
 package trashpanda.platform.io
 
+import trashpanda.platform.Platform
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -31,6 +32,37 @@ object BinIndex {
         val deletedAt: Instant?,
         val isDirectory: Boolean,
     )
+
+    /**
+     * Finds the bin entry for an original path on the CURRENT platform.
+     * Linux reads `.trashinfo` pairs; Windows reads `$I` metadata. Null when the
+     * item is not in any trash we can read — never a guess.
+     */
+    fun findEntry(original: Path): Entry? =
+        if (Platform.isLinux) {
+            LinuxTrash.system.findEntry(original)
+        } else {
+            val driveText = original.toString()
+            if (driveText.length < 3 || driveText[1] != ':') return null // UNC/relative: out of scope
+            val drive = Path.of(driveText.take(3))
+            val wanted = canonicalText(driveText)
+            readableBinFolders(drive)
+                .asSequence()
+                .flatMap { entries(it) }
+                .firstOrNull { canonicalText(it.originalPath) == wanted }
+        }
+
+    /** The recycle bin records LONG paths; callers may hand us 8.3 short forms. */
+    private fun canonicalText(path: String): String {
+        val trimmed = path.trim()
+        val p = runCatching { Path.of(trimmed) }.getOrNull() ?: return normalize(trimmed)
+        val parent = p.parent ?: return normalize(trimmed)
+        val realParent = runCatching { parent.toRealPath() }.getOrDefault(parent)
+        return normalize(realParent.resolve(p.fileName).toString())
+    }
+
+    private fun normalize(path: String): String =
+        path.trim().replace('/', '\\').lowercase().trimEnd('\\')
 
     /** Per-user (SID) bin folders on a drive that this process can actually read. */
     fun readableBinFolders(driveRoot: Path): List<Path> {

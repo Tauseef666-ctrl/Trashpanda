@@ -5,6 +5,9 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.win32.W32APITypeMapper
+import trashpanda.platform.Platform
+import trashpanda.platform.io.LinuxTrash
+import java.nio.file.Path
 
 // shellapi.h SHFILEOPSTRUCTW flag constants (documented shell values)
 private const val FOF_ALLOWUNDO = 0x0040
@@ -38,9 +41,12 @@ class OpStruct : Structure(W32APITypeMapper.UNICODE) {
 }
 
 /**
- * Windows Recycle Bin bridge (DESIGN §5.9): SHFileOperationW with FOF_ALLOWUNDO is the
- * ONLY move-to-trash primitive this app will ever call. A result without the undo flag
- * is treated as a hard failure, never a fallback — the safety invariant is structural.
+ * Trash bridge, one contract for two desktops:
+ *   Windows — SHFileOperationW with FOF_ALLOWUNDO (Recycle Bin)
+ *   Linux   — freedesktop.org Trash (`files/` + `.trashinfo`)
+ *
+ * Both are MOVE-ONLY operations. There is no hard-delete primitive anywhere in this
+ * object, so the safety invariant survives the port structurally.
  */
 object ShellOp {
 
@@ -48,14 +54,31 @@ object ShellOp {
         fun SHFileOperationW(op: OpStruct): Int
     }
 
-    private val shell32: Shell32Lib = Native.load("shell32", Shell32Lib::class.java)
+    // Lazy on purpose: loading shell32 on Linux would throw before a single scan runs.
+    private val shell32: Shell32Lib by lazy { Native.load("shell32", Shell32Lib::class.java) }
 
-    data class ShellResult(val code: Int, val aborted: Boolean) {
+    data class ShellResult(
+        val code: Int,
+        val aborted: Boolean,
+        val message: String? = null,
+    ) {
         val ok: Boolean get() = code == 0 && !aborted
     }
 
-    /** Moves one path to the Recycle Bin (undo-able). Never minimizes, never hard-deletes. */
+    /** Moves one path to the desktop Trash (undo-able). Never minimizes, never hard-deletes. */
     fun recycleToBin(path: String): ShellResult {
+        if (Platform.isLinux) {
+            val result = LinuxTrash.system.recycle(Path.of(path))
+            return if (result.ok) {
+                ShellResult(0, aborted = false)
+            } else {
+                ShellResult(1, aborted = true, message = result.error)
+            }
+        }
+        return windowsRecycle(path)
+    }
+
+    private fun windowsRecycle(path: String): ShellResult {
         // pFrom is a doubly null-terminated list: path, NUL, NUL (terminator + the appended one).
         val op = OpStruct().apply { pFrom = path + "\u0000" }
         val code = shell32.SHFileOperationW(op)

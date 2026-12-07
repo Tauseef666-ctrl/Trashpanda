@@ -82,25 +82,31 @@ class GuiFlowTest {
                 )
             }
 
-            // The GREEN item arrives pre-checked.
             assertTrue(Files.exists(old), "sanity: sandbox file present before the run")
 
-            // Tick machinery: un-tick → footer reflects it → re-tick.
-            onNodeWithText("clean-me.txt").performClick()
-            onNodeWithText("nothing ticked yet").assertExists()
-            onNodeWithText("Undo anytime from the receipt.").assertDoesNotExist()
-            onNodeWithText("clean-me.txt").performClick()
+            // Tick machinery. A rule may pre-check (GREEN) or require a deliberate
+            // tick (amber: /tmp on Linux), so prove BOTH directions still work.
+            val greened = plan.items.first { it.path == old }.rule.risk == trashpanda.rules.Risk.GREEN
+            if (greened) {
+                onNodeWithText("clean-me.txt").performClick()
+                onNodeWithText("nothing ticked yet").assertExists()
+                onNodeWithText("Undo anytime from the receipt.").assertDoesNotExist()
+                onNodeWithText("clean-me.txt").performClick()
+            } else {
+                onNodeWithText("nothing ticked yet").assertExists()
+                onNodeWithText("clean-me.txt").performClick()
+            }
             onNodeWithText("nothing ticked yet").assertDoesNotExist()
 
             // Two-step confirm, explicitly saying undo exists (per DESIGN).
-            onNodeWithText("Move to Recycle Bin").performClick()
+            onNodeWithText("Move to Trash").performClick()
             onNodeWithText("Undo anytime from the receipt.", substring = true).assertExists()
             onNodeWithText("Cancel — nothing moves").assertExists()
 
             // Cancel path must not move anything.
             onNodeWithText("Cancel — nothing moves").performClick()
             assertTrue(Files.exists(old), "cancel means the file stays put")
-            onNodeWithText("Move to Recycle Bin").performClick()
+            onNodeWithText("Move to Trash").performClick()
             onNodeWithText("Undo anytime from the receipt.", substring = true).assertExists()
             onNodeWithText("Yes — move 1 item(s)").performClick()
 

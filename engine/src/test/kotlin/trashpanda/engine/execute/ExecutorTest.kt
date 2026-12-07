@@ -10,6 +10,9 @@ import trashpanda.rules.ScanConstraints
 import trashpanda.rules.Verdict
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -92,6 +95,10 @@ class ExecutorTest {
         val two = tempDir.resolve("two.txt")
         Files.write(one, "1".toByteArray())
         Files.write(two, "2".toByteArray())
+        // The safety gate refuses files touched in the last hour ("still in use").
+        val old = FileTime.from(Instant.now().minus(Duration.ofDays(3)))
+        Files.setLastModifiedTime(one, old)
+        Files.setLastModifiedTime(two, old)
         val port = RecordedPort(okForAll = true)
         val receipt = Executor(port, store).execute(
             listOf(item(one.toString(), RuleAction.RECYCLE), item(two.toString(), RuleAction.RECYCLE)),
@@ -107,6 +114,7 @@ class ExecutorTest {
     fun `failed moves are receipted as failures - skipped, not killed`() {
         val locked = tempDir.resolve("locked.txt")
         Files.write(locked, "in-use".toByteArray())
+        Files.setLastModifiedTime(locked, FileTime.from(Instant.now().minus(Duration.ofDays(3))))
         val port = RecordedPort(okForAll = false)
         val receipt = Executor(port, store).execute(listOf(item(locked.toString(), RuleAction.RECYCLE)))
         assertEquals(1, receipt.failed.size)

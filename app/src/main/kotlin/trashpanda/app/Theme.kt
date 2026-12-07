@@ -9,17 +9,27 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import trashpanda.platform.Platform
 
 /**
- * Themes — DESIGN §3.1: one token set, three themes. Risk colors are identical
+ * Themes — DESIGN §3.1: one token set, several themes. Risk colors are identical
  * everywhere on purpose; they always mean the same thing (green = auto-check,
  * amber = you tick, red = look only). Screens read Tokens.* and automatically
  * follow whatever palette is active.
+ *
+ * HALLOWNEST is the Linux default: it is sampled from the machine's actual
+ * Hallownest-red rice (Hyprland/Noctalia palette) — near-black caves, crimson
+ * accents, bone-white text.
  */
 enum class ThemeName(val label: String) {
+    HALLOWNEST("hallownest"),
     DARK_GLASS("glass"),
     LIGHT_MILK("milk"),
-    TERMINAL_NEON("neon"),
+    TERMINAL_NEON("neon");
+
+    companion object {
+        fun default(): ThemeName = if (Platform.isLinux) HALLOWNEST else DARK_GLASS
+    }
 }
 
 data class Palette(
@@ -42,7 +52,28 @@ data class Palette(
     val mono: Boolean,
 )
 
-// Dark glass — the shipped default (DESIGN §3.1 column 1).
+// Hallownest red — the Linux rice, sampled from the Noctalia palette:
+// #0a0a0a cave black, #cc1515 crimson, #ff4d5e ember, #e8e8e8 bone, #b9a5a0 rose-grey.
+private val paletteHallow = Palette(
+    bg = Color(0xFF0A0A0A),
+    surface = Color(0xFF141010),
+    cardInset = Color(0xFF0F0C0C),
+    border = Color(0xFF3A2022),
+    text = Color(0xFFE8E8E8),
+    textDim = Color(0xFFB9A5A0),
+    primary = Color(0xFFCC1515),
+    primaryOn = Color(0xFFF2F2F2),
+    donutTrack = Color(0xFF1F1415),
+    donutUsed = Color(0xFF3A2022),
+    riskSafe = Color(0xFF7B8F6A),
+    riskReview = Color(0xFFD9A441),
+    riskDanger = Color(0xFFFF4D5E),
+    focus = Color(0xFF6F7FA8),
+    scanline = false,
+    mono = true,
+)
+
+// Dark glass — the Windows default (DESIGN §3.1 column 1).
 private val paletteDark = Palette(
     bg = Color(0xFF0B0F14),
     surface = Color(0xFF111827),
@@ -132,6 +163,7 @@ object Tokens {
 @Composable
 fun TrashPandaTheme(name: ThemeName, content: @Composable () -> Unit) {
     val palette = when (name) {
+        ThemeName.HALLOWNEST -> paletteHallow
         ThemeName.DARK_GLASS -> paletteDark
         ThemeName.LIGHT_MILK -> paletteMilk
         ThemeName.TERMINAL_NEON -> paletteNeon

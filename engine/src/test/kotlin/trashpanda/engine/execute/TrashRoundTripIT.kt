@@ -45,12 +45,7 @@ class TrashRoundTripIT {
         assertTrue(!Files.exists(original), "file must be gone from disk after a successful bin move")
 
         // diagnostic: show what the bin actually recorded, right after the move
-        val drive = Path.of(original.toString().take(3))
-        BinIndex.readableBinFolders(drive)
-            .asSequence()
-            .flatMap { BinIndex.entries(it) }
-            .filter { it.originalPath.contains("tp-roundtrip") }
-            .forEach { println("bin recorded: ${it.originalPath}") }
+        BinIndex.findEntry(original)?.let { println("bin recorded: ${it.originalPath}") }
 
         // 2. build a receipt as the executor would have
         val receiptDir = Files.createTempDirectory("tp-roundtrip-receipts")

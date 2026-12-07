@@ -8,6 +8,9 @@ import trashpanda.rules.CategoryId
 import trashpanda.rules.ScanConstraints
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Duration
+import java.time.Instant
 import kotlin.io.path.writeBytes
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -73,13 +76,18 @@ class PlannerTest {
         val secret = target.resolve("precious.txt")
         secret.writeBytes(ByteArray(10))
 
-        // Junction planted as a trap (GitHub windows runners allow junctions without admin)
+        // Reparse trap: a Windows junction or a Linux symlink (both must stay leaves).
         val junction = root.resolve("trap-junction")
-        val proc = ProcessBuilder("cmd", "/c", "mklink", "/J", junction.toString(), target.toString())
-            .redirectErrorStream(true).start()
-        val ok = proc.waitFor() == 0 && junction.toFile().exists()
+        val ok = if (System.getProperty("os.name").lowercase().contains("win")) {
+            runCatching {
+                ProcessBuilder("cmd", "/c", "mklink", "/J", junction.toString(), target.toString())
+                    .redirectErrorStream(true).start().waitFor() == 0 && junction.toFile().exists()
+            }.getOrDefault(false)
+        } else {
+            runCatching { Files.createSymbolicLink(junction, target) }.isSuccess
+        }
         if (!ok) {
-            println("junction creation unavailable on this host — skipping trap test")
+            println("reparse trap creation unavailable on this host — skipping trap test")
             return
         }
 
@@ -98,6 +106,10 @@ class PlannerTest {
         small.writeBytes(ByteArray(50))
         val big = root.resolve("big.bin")
         big.writeBytes(ByteArray(2_000_000))
+        // Safety gate: freshly-written files count as "in use". Age them first.
+        val old = FileTime.from(Instant.now().minus(Duration.ofDays(3)))
+        Files.setLastModifiedTime(small, old)
+        Files.setLastModifiedTime(big, old)
 
         val plan = Planner(catalog(rule(pattern = "**/*.bin", minSizeMB = 1))).planFromDisk(listOf(root))
         val planned = plan.items.map { it.path }

@@ -228,8 +228,8 @@ action = "recycle"
 [[rule]]
 id = "C1"
 title = "Build output directories"
-explanation = "Machine-generated build output. 'build'/'dist'/'out'/'target' regenerate from source with one command."
-risk = "green"
+explanation = "Machine-generated build output. 'build'/'dist'/'out'/'target' regenerate from source with one command. You decide per folder: a packaged release can live here too."
+risk = "amber"
 category = "build_outputs"
 patterns = [
   "**/build",
@@ -465,3 +465,179 @@ category = "windows"
 patterns = ["*/DumpStack.log.tmp", "*/DumpStack.log"]
 verdict = "keep"
 action = "report_only"
+
+# ---------- Group H — Linux housekeeping (v0.3 port) ----------
+# The same safety philosophy as the Windows rules: caches and temp only, every
+# explanation says what regenerates, and personal/system data is never a pattern.
+
+[[rule]]
+id = "L1"
+title = "User caches: thumbnails, pip, uv, Playwright"
+explanation = "Thumbnails and package-download caches. The next browse or install re-creates them; no project content lives here."
+risk = "green"
+category = "linux"
+patterns = [
+  "~/.cache/thumbnails/**",
+  "~/.cache/pip/**",
+  "~/.cache/uv/**",
+  "~/.cache/ms-playwright/*",
+  "~/.cache/electron/**",
+  "~/.cache/node-gyp/**",
+]
+minAgeDays = 3
+verdict = "regenerates"
+action = "recycle"
+
+[[rule]]
+id = "L2"
+title = "/tmp leftovers"
+explanation = "Files in /tmp older than a day, after a live in-use check. You tick these yourself because a running program can still need a week-old temp file; /tmp is cleared on reboot anyway."
+risk = "amber"
+category = "linux"
+patterns = ["/tmp/**"]
+minAgeDays = 1
+verdict = "review"
+action = "recycle"
+
+[[rule]]
+id = "L3"
+title = "/var/tmp long-lived leftovers"
+explanation = "Program leftovers kept across reboots. Two weeks untouched is genuinely abandoned — you tick this one."
+risk = "amber"
+category = "linux"
+patterns = ["/var/tmp/**"]
+minAgeDays = 14
+verdict = "trash"
+action = "recycle"
+
+[[rule]]
+id = "L4"
+title = "npm / pnpm / yarn / bun caches"
+explanation = "Package download caches for JavaScript toolchains. Installs re-fetch exactly what a project needs."
+risk = "green"
+category = "linux"
+patterns = [
+  "~/.npm/_cacache/**",
+  "~/.npm/_logs/**",
+  "~/.local/share/pnpm/store/**",
+  "~/.cache/yarn/**",
+  "~/.bun/install/cache/**",
+]
+verdict = "regenerates"
+action = "recycle"
+
+[[rule]]
+id = "L5"
+title = "Browser caches (Chrome / Chromium / Edge / Brave / Firefox)"
+explanation = "Per-profile web caches only. Bookmarks, passwords, cookies, history and sessions are never matched."
+risk = "green"
+category = "linux"
+patterns = [
+  "~/.cache/google-chrome/*/Cache/**",
+  "~/.cache/google-chrome/*/Code Cache/**",
+  "~/.cache/google-chrome/*/GPUCache/**",
+  "~/.cache/chromium/*/Cache/**",
+  "~/.cache/chromium/*/Code Cache/**",
+  "~/.cache/microsoft-edge/*/Cache/**",
+  "~/.cache/BraveSoftware/Brave-Browser/*/Cache/**",
+  "~/.cache/BraveSoftware/Brave-Browser/*/Code Cache/**",
+  "~/.cache/mozilla/firefox/*/cache2/**",
+  "~/.cache/zen/*/cache2/**",
+]
+verdict = "regenerates"
+action = "recycle"
+dropWhenPaths = ["Cookies", "Login Data", "Bookmarks", "Local Storage", "IndexedDB"]
+
+[[rule]]
+id = "L6"
+title = "IDE caches (JetBrains / VS Code / Cursor / Android Studio)"
+explanation = "Indexes, caches and logs rebuilt on next launch. Settings, extensions, projects and sign-in state are outside these paths."
+risk = "amber"
+category = "linux"
+patterns = [
+  "~/.cache/JetBrains/**",
+  "~/.cache/Google/AndroidStudio*/**",
+  "~/.cache/Code/**",
+  "~/.cache/Cursor/**",
+]
+verdict = "regenerates"
+action = "recycle"
+
+[[rule]]
+id = "L7"
+title = "Flatpak app caches"
+explanation = "Each Flatpak's private cache subfolder. Apps rebuild them; user documents live under the app's data, not cache."
+risk = "green"
+category = "linux"
+patterns = ["~/.var/app/*/cache/**"]
+verdict = "regenerates"
+action = "recycle"
+
+[[rule]]
+id = "L8"
+title = "Steam shader caches"
+explanation = "Compiled GPU shaders. Steam recompiles them on the next launch; saves and game data are untouched."
+risk = "green"
+category = "linux"
+patterns = [
+  "~/.local/share/Steam/steamapps/shadercache/**",
+  "~/.steam/steam/steamapps/shadercache/**",
+]
+verdict = "regenerates"
+action = "recycle"
+
+[[rule]]
+id = "L9"
+title = "systemd journal (report only)"
+explanation = "System logs are diagnostic evidence and may be needed after a crash. Shown for awareness; Trashpanda never moves them."
+risk = "red"
+category = "linux"
+patterns = ["/var/log/journal/**"]
+verdict = "keep"
+action = "report_only"
+
+[[rule]]
+id = "L10"
+title = "System core dumps (report only)"
+explanation = "Crash memory dumps live in a root-only directory. Useful for debugging; never a file Trashpanda moves."
+risk = "red"
+category = "linux"
+patterns = ["/var/lib/systemd/coredump/**"]
+verdict = "review"
+action = "report_only"
+
+[[rule]]
+id = "L11"
+title = "Pacman package cache (report only)"
+explanation = "Downloaded packages in /var/cache/pacman/pkg. Root-owned; cleanup belongs to 'paccache', not to a user-space app."
+risk = "red"
+category = "linux"
+patterns = ["/var/cache/pacman/pkg/**"]
+verdict = "review"
+action = "report_only"
+
+[[rule]]
+id = "A10"
+title = "OpenCode caches (Linux)"
+explanation = "Rebuildable cache files next to the OpenCode session database. The database itself is never touched."
+risk = "green"
+category = "ai_agents"
+patterns = ["~/.cache/opencode/**"]
+minAgeDays = 3
+verdict = "regenerates"
+action = "recycle"
+
+[[rule]]
+id = "A11"
+title = "Agent CLI caches (Linux)"
+explanation = "Download/update caches for agent CLIs. Rebuilt on demand; transcripts and project files are not matched."
+risk = "green"
+category = "ai_agents"
+patterns = [
+  "~/.cache/claude/**",
+  "~/.cache/codex/**",
+  "~/.cache/gemini/**",
+]
+minAgeDays = 3
+verdict = "regenerates"
+action = "recycle"

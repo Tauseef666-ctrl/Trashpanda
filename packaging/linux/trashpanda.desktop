@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Trashpanda
+GenericName=Digital junk collector
+Comment=Eats your digital garbage. Leaves your files alone.
+Exec=/opt/trashpanda/launch.sh
+Icon=trashpanda
+Terminal=false
+Categories=Utility;System;FileTools;
+Keywords=clean;cleanup;junk;trash;disk;cache;
+StartupNotify=true
+StartupWMClass=trashpanda-app-MainKt

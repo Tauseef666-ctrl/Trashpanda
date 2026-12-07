@@ -1,11 +1,12 @@
 package trashpanda.engine.scan
 
-import java.io.File
+import trashpanda.platform.volumes.DriveVolume
+import trashpanda.platform.volumes.Volumes
 import java.nio.file.Path
 
 /**
- * Multi-drive awareness (user requirement, 09 Nov): scan the whole system,
- * every fixed drive, not just C:\.
+ * Multi-volume awareness. The real enumeration lives in the platform module
+ * (Windows drive types / Linux mountinfo); this keeps the engine-facing shape.
  */
 object Drives {
 
@@ -13,14 +14,10 @@ object Drives {
         val label: String get() = root.toString()
     }
 
-    /** Every fixed, usable drive root (C:\, D:\ …). Removable/network drives are skipped. */
-    fun fixedDrives(): List<Drive> = File.listRoots()
-        .map { File(it.path) }
-        .filter { it.exists() }
-        .mapNotNull { f ->
-            runCatching {
-                val total = f.totalSpace
-                if (total > 0) Drive(f.toPath().toAbsolutePath(), total, f.usableSpace) else null
-            }.getOrNull()
-        }
+    /** Every fixed, usable volume (Windows drives, Linux fixed mounts). */
+    fun fixedDrives(): List<Drive> = fixedVolumes().map {
+        Drive(Path.of(it.root), it.totalBytes, it.freeBytes)
+    }
+
+    fun fixedVolumes(): List<DriveVolume> = Volumes.list().filter { it.isScanTarget }
 }

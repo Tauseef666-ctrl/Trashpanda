@@ -20,6 +20,9 @@ object RuleCatalog {
         ".git", ".ssh", "id_rsa", "id_ed25519", ".gnupg", "wallet", "keystore",
         "Credentials", "Cookies", "Passwords", "Login Data", "Local Storage", "IndexedDB",
         "workspaceStorage", "User Volume", "pagefile.sys", "hiberfil.sys", "swapfile.sys",
+        // Linux secret stores and the Trash itself are never cleanup surfaces.
+        ".password-store", ".aws", ".kube", ".pki", ".netrc", ".git-credentials",
+        "Trash", ".Trash",
     )
 
     fun loadBuiltin(): LoadedCatalog {

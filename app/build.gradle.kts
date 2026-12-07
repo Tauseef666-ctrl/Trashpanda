@@ -19,11 +19,11 @@ dependencies {
     implementation(compose.foundation)
     implementation(compose.material3)
     implementation(compose.ui)
-    @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
-    implementation(compose.uiTest)
     implementation(compose.desktop.currentOs)
 
     testImplementation(libs.kotlin.test)
+    @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+    testImplementation(compose.uiTest)
 }
 
 compose.desktop {
@@ -31,19 +31,37 @@ compose.desktop {
         mainClass = "trashpanda.app.MainKt"
 
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            // jpackage can only build formats for the host OS. Keep both definitions
+            // so the same checkout packages natively wherever it is built.
+            val onLinux = System.getProperty("os.name").lowercase().contains("linux")
+            if (onLinux) {
+                targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
+            } else {
+                targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            }
             packageName = "Trashpanda"
-            packageVersion = "0.2.1"
+            packageVersion = "0.3.0"
             vendor = "Trashpanda"
             description = "Eats your digital garbage. Leaves your files alone."
 
-            windows {
-                menu = true
-                menuGroup = "Trashpanda"
+            linux {
+                iconFile = project.file("src/main/resources/icon.png")
+                menuGroup = "Utility"
                 shortcut = true
-                dirChooser = true
-                iconFile = project.file("icon.ico")
-                upgradeUuid = "8e3b7c52-6a1d-4f0e-9c4a-2f5b8d9e7713"
+                appCategory = "Utility"
+                appRelease = "1"
+                packageName = "trashpanda"
+            }
+
+            if (!onLinux) {
+                windows {
+                    menu = true
+                    menuGroup = "Trashpanda"
+                    shortcut = true
+                    dirChooser = true
+                    iconFile = project.file("icon.ico")
+                    upgradeUuid = "8e3b7c52-6a1d-4f0e-9c4a-2f5b8d9e7713"
+                }
             }
         }
     }

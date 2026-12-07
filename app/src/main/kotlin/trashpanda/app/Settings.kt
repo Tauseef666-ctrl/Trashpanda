@@ -8,9 +8,9 @@ import java.nio.file.Path
 import kotlin.io.path.readText
 
 /**
- * Theme persistence — settings.json (DESIGN): %APPDATA%\Trashpanda\settings.json.
+ * Theme persistence — settings.json (DESIGN): next to the receipts in AppDirs.
  * Corruption or absence must never block the app: every failure falls back to the
- * Dark glass default and is otherwise silent.
+ * platform default (hallownest on Linux, dark glass on Windows) and is otherwise silent.
  */
 @Serializable
 private data class SettingsDto(
@@ -29,7 +29,7 @@ object Settings {
     fun loadTheme(path: Path = AppDirs.settings): ThemeName =
         read(path)?.let { dto ->
             ThemeName.entries.firstOrNull { it.name.equals(dto.theme, ignoreCase = true) }
-        } ?: ThemeName.DARK_GLASS
+        } ?: ThemeName.default()
 
     fun loadExclusions(path: Path = AppDirs.settings): List<String> =
         read(path)?.exclusions?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()

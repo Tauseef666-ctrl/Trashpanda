@@ -52,6 +52,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import trashpanda.engine.report.Sizes
 import trashpanda.engine.scan.Planner
+import trashpanda.platform.JunkRoots
+import trashpanda.platform.Platform
 import trashpanda.platform.winapi.Drives
 import trashpanda.rules.RuleAction
 import trashpanda.rules.RuleCatalog
@@ -61,7 +63,7 @@ import java.nio.file.Path
 /**
  * Trashpanda v0.2 — Home "Drive health" (DESIGN §4.1 screen 001) + Report (002).
  * Scan runs the REAL read-only engine (Planner) over the machine's user-writable junk
- * hotspots; the report screen wires the same Executor the CLI uses — Recycle Bin only,
+ * hotspots; the report screen wires the same Executor the CLI uses — Trash only,
  * receipt, undo. GUI and console share one engine path.
  */
 /** Loads the bundled raccoon icon (falls back to default if missing). */
@@ -104,10 +106,10 @@ private fun initTray(
     icon
 }.getOrNull()
 
-/** Scan scope picked on Home: quick user-temp sweep vs the deep drive sweep the user PICKS. */
+/** Scan scope picked on Home: quick user-cache sweep vs the deep volume sweep the user PICKS. */
 enum class ScanScope(val label: String) {
-    FAST("temp + apps"),
-    DEEP("drives"),
+    FAST("temp + caches"),
+    DEEP("drives / mounts"),
 }
 
 private enum class Screen { HOME, REPORT, HISTORY, EXCLUSIONS }
@@ -228,9 +230,10 @@ fun main() = application {
     }
 }
 
-// Pre-first-scan the hero shows REAL drive facts (computed live from the machine).
+// Pre-first-scan the hero shows REAL volume facts (computed live from the machine).
 // Junk lists and reclaim numbers exist only after a real scan — never invented.
-// Drive volumes come from platform's Windows API bridge: true storage TYPES included.
+// Volume data comes from the platform bridge: true storage TYPES included on both
+// Windows (GetDriveTypeW) and Linux (mountinfo + sysfs), never guessed from labels.
 
 private data class JunkRow(
     val title: String,
@@ -256,12 +259,28 @@ fun HomeScreen(
     scanStatus: String? = null,
 ) {
     val drives = remember { Drives.volumes() }
-    val totalBytes = drives.sumOf { it.totalBytes }
-    val freeBytes = drives.sumOf { it.freeBytes }
+    // The headline donut counts real storage (fixed + removable). RAM-backed /tmp is
+    // still listed in the strip with its true type, but it is not "disk space".
+    val storageDrives = drives.filter {
+        it.kind == trashpanda.platform.volumes.DriveVolume.Kind.FIXED ||
+            it.kind == trashpanda.platform.volumes.DriveVolume.Kind.REMOVABLE
+    }.ifEmpty { drives }
+    val totalBytes = storageDrives.sumOf { it.totalBytes }
+    val freeBytes = storageDrives.sumOf { it.freeBytes }
     val reclaimable = plan?.recyclableBytes
     val junkCount = plan?.items?.size
     val autoPct = autoCheckableShare(plan)
     val tickPct = plan?.let { maxOf(0, 100 - (autoPct ?: 100)) }
+
+    // The primary action lives in a pinned footer, so it is visible even on a
+    // short window or a 720p screen. Deep mode only arms once a drive is picked.
+    val ctaLabel = when {
+        scanning -> "Bin is sweeping… (read-only)"
+        scope == ScanScope.FAST -> "Scan now — temp + caches (read-only)"
+        pickedDrives.isEmpty() -> "Pick a volume to sweep first"
+        else -> "Scan " + pickedDrives.sorted().joinToString(" + ") { it.trimEnd('\\') } +
+            " — deep sweep (read-only)"
+    }
 
     // Top junk categories straight from the real plan (fallback: none — say so honestly).
     val junkRows: List<JunkRow> = remember(plan) {
@@ -284,18 +303,21 @@ fun HomeScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Tokens.bg)
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
+    Column(modifier = Modifier.fillMaxSize().background(Tokens.bg)) {
+        // Scrollable content; the action bar below stays put so the primary
+        // action is never below the fold.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .padding(top = 18.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
         // Header
         Row {
             Column(Modifier.weight(1f)) {
-                Text("Drive health", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Tokens.text)
+                Text("Storage health", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Tokens.text)
                 Text(
                     if (plan == null) {
                         "Not scanned yet. Every scan is read-only — it never changes the disk."
@@ -323,13 +345,16 @@ fun HomeScreen(
             ScopeSwitch(current = scope, onPick = onScope)
         }
         if (scope == ScanScope.DEEP) {
-            val fixedRoots = remember { Drives.fixedVolumes().map { it.root } }
+            // Only volumes with an actual safe junk surface are offered; a /boot
+            // partition has nothing Trashpanda may sweep, so it is not a fake option.
+            val fixedRoots = remember { Drives.fixedVolumes().filter { JunkRoots.deep(it).isNotEmpty() } }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (pickedDrives.isEmpty()) "pick a drive:" else "sweeping:",
+                    if (pickedDrives.isEmpty()) "pick a volume:" else "sweeping:",
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Tokens.textDim,
                 )
-                fixedRoots.forEach { root ->
+                fixedRoots.forEach { volume ->
+                    val root = volume.root
                     val active = root in pickedDrives
                     Box(
                         modifier = Modifier
@@ -340,7 +365,7 @@ fun HomeScreen(
                             .padding(horizontal = 11.dp, vertical = 5.dp),
                     ) {
                         Text(
-                            root.trimEnd('\\'),
+                            root.trimEnd('\\') + volume.fsType.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
                             fontSize = 11.sp,
                             color = if (active) Tokens.primary else Tokens.textDim,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
@@ -412,7 +437,7 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text(
-                                "${d.root.trimEnd('\\')} · ${d.kind.label.uppercase()}",
+                                "${d.root.trimEnd('\\')} · ${d.fsType.ifBlank { d.kind.label.uppercase() }}",
                                 fontSize = 10.sp,
                                 color = Tokens.textDim,
                                 letterSpacing = 0.8.sp,
@@ -466,71 +491,71 @@ fun HomeScreen(
                         .border(1.dp, Tokens.border, RoundedCornerShape(16.dp))
                         .padding(18.dp),
                 ) {
-                    Text("The three promises", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Tokens.text)
+                    Text("The four promises", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Tokens.text)
                     Spacer(Modifier.height(8.dp))
                     listOf(
                         "Read-only by default — scanning never changes the disk",
-                        "Reversible forever — Recycle Bin + receipt with restore",
+                        "Reversible forever — Trash + receipt with byte-identical undo",
                         "Explained, not implied — no explanation, no deletion",
+                        "Fenced off — git repos, configs, docs, secrets and files touched in the last hour are never eligible",
                     ).forEach {
                         Text("✓  $it", fontSize = 12.5.sp, color = Tokens.textDim, modifier = Modifier.padding(vertical = 3.dp))
                     }
                 }
 
-                // The CTA runs the REAL read-only engine, then opens the report.
-                // Deep mode only arms once the user picked at least one drive.
-                val ctaLabel = when {
-                    scanning -> "Bin is sweeping… (read-only)"
-                    scope == ScanScope.FAST -> "Scan now — temp + crash dumps (read-only)"
-                    pickedDrives.isEmpty() -> "Pick a drive to sweep first"
-                    else -> "Scan " + pickedDrives.sorted().joinToString(" + ") { it.trimEnd('\\') } +
-                        " — deep sweep (read-only)"
-                }
-                Button(
-                    onClick = onScan,
-                    enabled = !scanning && (scope == ScanScope.FAST || pickedDrives.isNotEmpty()),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Tokens.primary,
-                        contentColor = Tokens.primaryOn,
-                        disabledContainerColor = Tokens.border,
-                    ),
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                ) {
-                    Text(ctaLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
-                // Live progress while a real scan runs (streams from the engine's
-                // throttled tick hook — honest counts, latest path, no fake percent).
-                if (scanning && scanStatus != null) {
-                    Text(
-                        scanStatus!!,
-                        fontSize = 12.5.sp,
-                        color = Tokens.textDim,
-                        fontFamily = if (Tokens.mono) FontFamily.Monospace else FontFamily.Default,
-                    )
-                }
+            }
+        }
+        }
 
+        // Pinned action bar: the scan CTA is always reachable, whatever the
+        // window height. Progress streams here while the read-only scan runs.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Tokens.surface.copy(alpha = 0.92f))
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Button(
+                onClick = onScan,
+                enabled = !scanning && (scope == ScanScope.FAST || pickedDrives.isNotEmpty()),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Tokens.primary,
+                    contentColor = Tokens.primaryOn,
+                    disabledContainerColor = Tokens.border,
+                ),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text(ctaLabel, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+            if (scanning && scanStatus != null) {
+                Text(
+                    scanStatus!!,
+                    fontSize = 12.5.sp,
+                    color = Tokens.textDim,
+                    fontFamily = if (Tokens.mono) FontFamily.Monospace else FontFamily.Default,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Trashpanda v0.3 · ${Platform.label} · scan → report → Trash with receipts · undo from any receipt",
+                    fontSize = 11.sp,
+                    color = Tokens.textDim,
+                    modifier = Modifier.weight(1f),
+                )
                 if (plan != null && !scanning) {
-                    TextButton(
-                        onClick = onReview,
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
-                    ) {
+                    TextButton(onClick = onReview) {
                         Text(
-                            "Open the report → tick what goes",
+                            "Open the report →",
                             color = Tokens.primary,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                         )
                     }
                 }
             }
         }
-
-        Text(
-            "Trashpanda v0.2 · scan → report → Recycle Bin with receipts · undo from any receipt",
-            fontSize = 11.sp,
-            color = Tokens.textDim,
-        )
     }
 }
 
@@ -546,10 +571,10 @@ private fun autoCheckableShare(plan: Planner.Plan?): Int? {
 
 /**
  * Real read-only engine pass (user requirement: the scan covers EXACTLY what the user
- * picked — never a side-sweep of other drives). FAST: user junk hotspots (temp, crash
- * dumps, WER) at full walking depth. DEEP: for each PICKED drive only — its
- * Windows\Temp at full depth (depth 12) plus the drive root at depth 8 — merged
- * app-side (paths de-duplicated, counters summed).
+ * picked — never a side-sweep of other volumes). FAST: user caches + temp at full
+ * walking depth. DEEP: for each PICKED volume only — the safe junk mounts that belong
+ * to that volume (home caches, /tmp, /var/tmp, /var/cache, or a data disk's root) —
+ * merged app-side (paths de-duplicated, counters summed).
  */
 private fun realScan(
     scope: ScanScope,
@@ -558,32 +583,20 @@ private fun realScan(
 ): Planner.Plan {
     val planner = Planner(RuleCatalog.loadBuiltin())
     if (scope == ScanScope.FAST) {
-        return planner.planFromDisk(userJunkRoots(), maxDepth = 12, onTick = onTick)
+        return planner.planFromDisk(JunkRoots.fast(), maxDepth = 12, onTick = onTick)
     }
-    if (pickedDrives.isEmpty()) {
-        return Planner.Plan(items = emptyList(), deniedDirs = 0, reparseMirrors = 0, scannedRoots = emptyList())
-    }
+    if (pickedDrives.isEmpty()) return emptyPlan()
 
-    val perDrive = pickedDrives.sorted().map { root ->
-        val rootPath = Path.of(root)
-        mergePlans(listOf(
-            planner.planFromDisk(listOf(rootPath.resolve("Windows").resolve("Temp")), maxDepth = 12, onTick = onTick),
-            planner.planFromDisk(listOf(rootPath), maxDepth = 8, onTick = onTick),
-        ))
+    val volumes = Drives.fixedVolumes().associateBy { it.root }
+    val perVolume = pickedDrives.sorted().mapNotNull { root ->
+        val volume = volumes[root] ?: return@mapNotNull null
+        planner.planFromDisk(JunkRoots.deep(volume), maxDepth = 12, onTick = onTick)
     }
-    return mergePlans(perDrive)
+    return if (perVolume.isEmpty()) emptyPlan() else mergePlans(perVolume)
 }
 
-/** User-writable junk hotspots every Windows machine has. planFromDisk skips missing roots. */
-private fun userJunkRoots(): List<Path> {
-    val lad = System.getenv("LOCALAPPDATA")
-    return listOfNotNull(
-        lad?.let { Path.of(it, "Temp") },
-        lad?.let { Path.of(it, "CrashDumps") },
-        lad?.let { Path.of(it, "Microsoft", "Windows", "WER", "ReportQueue") },
-        lad?.let { Path.of(it, "Microsoft", "Windows", "WER", "ReportArchive") },
-    )
-}
+private fun emptyPlan() =
+    Planner.Plan(items = emptyList(), deniedDirs = 0, reparseMirrors = 0, scannedRoots = emptyList())
 
 /**
  * Merge already-matched plans into one: de-duplicate by path (case-insensitive, like

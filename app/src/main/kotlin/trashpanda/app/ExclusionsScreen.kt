@@ -58,7 +58,7 @@ fun ExclusionsScreen(
                 Text("Never touch", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Tokens.text)
                 Text(
                     "Paths listed here are skipped by every scan — Trashpanda will not list, count or move anything " +
-                        "under them. Example: D:\\My Games",
+                        "under them, no matter what a rule thinks. Example: ~/git/my-project",
                     fontSize = 13.sp,
                     color = Tokens.textDim,
                 )
@@ -105,8 +105,8 @@ fun ExclusionsScreen(
 
         if (exclusions.isEmpty()) {
             Text(
-                "Nothing excluded yet — Trashpanda's built-in ban list (git, wallets, cookies, Windows core…) " +
-                    "is always on top of whatever you add here.",
+                "Nothing excluded yet — Trashpanda's built-in ban list (git repos, keys, wallets, cookies, " +
+                    "system files, secrets) is always on top of whatever you add here.",
                 fontSize = 13.sp,
                 color = Tokens.textDim,
             )

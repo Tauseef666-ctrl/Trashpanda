@@ -41,14 +41,13 @@ import trashpanda.engine.execute.Restorer
 import trashpanda.engine.execute.Status
 import trashpanda.engine.report.Sizes
 import trashpanda.platform.AppDirs
-import trashpanda.platform.io.BinIndex
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * History — every cleanup writes a receipt (`%APPDATA%\Trashpanda\receipts`); this screen
+ * History — every cleanup writes a receipt (`AppDirs.receipts`); this screen
  * lists them newest-first and offers one-click Undo per receipt through the SAME Restorer
  * the CLI's `--undo` uses: bin metadata must match the receipt, collisions get "(2)"
  * suffixes, nothing is ever overwritten. Receipts whose items are already back home show
@@ -67,7 +66,7 @@ fun HistoryScreen(
     onBack: () -> Unit,
     worker: CoroutineDispatcher = Dispatchers.IO,
     receiptsDir: Path = AppDirs.receipts,
-    binFolders: (Path) -> List<Path> = { BinIndex.readableBinFolders(it) },
+    binFolders: ((Path) -> List<Path>)? = null,
 ) {
     val store = remember(receiptsDir) { ReceiptStore(receiptsDir) }
     var receipts by remember { mutableStateOf<List<Receipt>?>(null) }

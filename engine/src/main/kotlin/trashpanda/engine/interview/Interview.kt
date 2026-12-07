@@ -8,7 +8,7 @@ import trashpanda.rules.RuleAction
 /**
  * The guided Q&A cleanup (user requirement, 09 Nov): TrashPanda explains each category
  * in plain words — what it is, whether it's important, trash, or regenerates — and asks
- * what to delete before anything is planned for the Recycle Bin.
+ * what to delete before anything is planned for the Trash.
  *
  * Interactive only; the UI and CLI both drive it through [out]/[read] hooks so the
  * engine stays testable. Nothing here touches the disk. ASCII-safe console output.
@@ -78,7 +78,7 @@ class Interview(
         if (approved.isEmpty()) {
             out("Nothing selected. Bin approves of your restraint.")
         } else {
-            out("Selected for Recycle Bin: ${Sizes.human(approved.sumOf { it.sizeBytes })} across ${approved.size} item(s)")
+            out("Selected for the Trash: ${Sizes.human(approved.sumOf { it.sizeBytes })} across ${approved.size} item(s)")
             out("Left alone: ${Sizes.human(declined.sumOf { it.sizeBytes })} across ${declined.size} item(s)")
         }
         return Selection(approved, declined)

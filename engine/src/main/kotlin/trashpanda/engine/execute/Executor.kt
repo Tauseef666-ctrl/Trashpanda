@@ -48,11 +48,18 @@ class Executor(
                 items += toReceipt(item, Status.FAILED, error = "path vanished since the scan — left alone")
                 continue
             }
+            // Second safety pass, fresh from disk: a stale plan or a future rule bug
+            // still cannot move a worktree, a secret, a system file or a live file.
+            SafetyGate.refusalLive(item.path)?.let { why ->
+                items += toReceipt(item, Status.FAILED, error = "safety gate — $why")
+                continue
+            }
             val out = port.recycle(item.path.toString())
             items += if (out.ok) {
                 toReceipt(item, Status.RECYCLED)
             } else {
-                toReceipt(item, Status.FAILED, error = "move refused by Windows (code ${out.code})")
+                val detail = out.detail?.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+                toReceipt(item, Status.FAILED, error = "move refused by the system (code ${out.code})$detail")
             }
         }
         return store.write(items)
@@ -83,6 +90,10 @@ fun interface RecyclePort {
     fun recycle(path: String): RecycleOut
 }
 
-data class RecycleOut(val code: Int, val aborted: Boolean = false) {
+data class RecycleOut(
+    val code: Int,
+    val aborted: Boolean = false,
+    val detail: String? = null,
+) {
     val ok: Boolean get() = code == 0 && !aborted
 }
